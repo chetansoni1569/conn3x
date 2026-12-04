@@ -4,8 +4,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/opentofu/opentofu/internal/command"
 	"github.com/zclconf/go-cty/cty"
 )
 
@@ -36,5 +42,62 @@ func TestRunAnsibleConnection(t *testing.T) {
 	}
 	if c, err := connectionOf(map[string]string{"ansible_connection": "ssh"}); err != nil || c != "" {
 		t.Errorf("ssh: %q %v", c, err)
+	}
+}
+
+func TestRunConnectionFlag(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inventory, connection, wantErr string
+	}{
+		"flag fills missing inventory value": {
+			inventory:  "web1\n",
+			connection: "local",
+		},
+		"inventory wins over flag": {
+			inventory:  "web1 ansible_connection=local\n",
+			connection: "ssh",
+		},
+		"unknown flag value is rejected": {
+			inventory:  "web1\n",
+			connection: "winrm",
+			wantErr:    "host web1: ansible_connection=winrm isn't one conn3x run can use",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inv := filepath.Join(t.TempDir(), "inventory.ini")
+			if err := os.WriteFile(inv, []byte(tc.inventory), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			o := runOptions{
+				inventory:  inv,
+				args:       "printf hi",
+				connection: tc.connection,
+				pattern:    "all",
+				forks:      1,
+			}
+			code := runRun(context.Background(), o, &out, &errOut)
+			if tc.wantErr != "" {
+				if code != 1 || !strings.Contains(errOut.String(), tc.wantErr) {
+					t.Fatalf("exit %d, stderr %q, want %q", code, errOut.String(), tc.wantErr)
+				}
+				return
+			}
+			if code != 0 || !strings.Contains(out.String(), "web1 | changed\n  hi\n") {
+				t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
+			}
+		})
+	}
+}
+
+func TestRunConnectionFlagCLI(t *testing.T) {
+	old := stdout
+	var out strings.Builder
+	stdout = &out
+	t.Cleanup(func() { stdout = old })
+
+	args := []string{"-i", "localhost,", "-connection", "local", "-a", "printf hi", "all"}
+	if code := command.RunCommand(runCommand(), testMeta(t), args); code != 0 || !strings.Contains(out.String(), "localhost | changed\n  hi\n") {
+		t.Fatalf("exit %d, stdout %q", code, out.String())
 	}
 }

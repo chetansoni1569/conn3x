@@ -224,6 +224,8 @@ func TestRunFlagHint(t *testing.T) {
 	for name, want := range map[string]string{
 		"b":                "conn3x run spells Ansible's -b as -become.",
 		"C":                "conn3x run spells Ansible's -C as -check.",
+		"c":                "conn3x run spells Ansible's -c as -connection.",
+		"connection":       "conn3x run spells Ansible's --connection as -connection.",
 		"f":                "conn3x run spells Ansible's -f as -forks.",
 		"u":                "conn3x run spells Ansible's -u as -user.",
 		"private-key":      "conn3x run spells Ansible's --private-key as -private-key-file.",
