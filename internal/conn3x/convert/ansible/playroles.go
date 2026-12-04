@@ -124,17 +124,53 @@ func (call *roleCall) setWhen(n *yaml.Node, on string) string {
 // setBecome reads a call's become, which must be a plain true or false:
 // anything else, such as a Jinja expression, would be read as false.
 func (call *roleCall) setBecome(n *yaml.Node) string {
-	switch strings.ToLower(scalar(n)) {
-	case "true", "yes", "on":
-		b := true
-		call.become = &b
-	case "false", "no", "off":
-		b := false
-		call.become = &b
-	default:
+	b, ok := becomeValue(n)
+	if !ok {
 		return "sets become to something other than true or false, which the converter can't translate"
 	}
+	call.become = &b
 	return ""
+}
+
+func becomeValue(n *yaml.Node) (bool, bool) {
+	switch strings.ToLower(scalar(n)) {
+	case "true", "yes", "on":
+		return true, true
+	case "false", "no", "off":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func (call *roleCall) setApply(n *yaml.Node, taskBecome *bool) string {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return "sets apply to something other than a mapping on include_role, which the converter can't translate yet"
+	}
+	m := mapping(n)
+	var reasons []string
+	for _, k := range sortedKeys(m) {
+		if k != "become" {
+			reasons = append(reasons, "sets "+k+" in include_role apply, which the converter can't translate yet")
+		}
+	}
+	become, ok := m["become"]
+	if !ok {
+		if len(reasons) == 0 {
+			reasons = append(reasons, "sets apply without a become key, which the converter can't translate yet")
+		}
+		return strings.Join(reasons, "; ")
+	}
+	value, valid := becomeValue(become)
+	if !valid {
+		reasons = append(reasons, call.setBecome(become))
+	} else {
+		call.become = &value
+		if taskBecome != nil && *taskBecome != value {
+			reasons = append(reasons, "sets conflicting become values on include_role and apply")
+		}
+	}
+	return strings.Join(reasons, "; ")
 }
 
 // segments splits a play's tasks around the roles it runs, in the order
@@ -263,16 +299,23 @@ func (c *converter) playRole(n *yaml.Node) *roleCall {
 func (c *converter) includeRole(n *yaml.Node, mod string, args map[string]*yaml.Node) *roleCall {
 	call := &roleCall{node: n, role: scalar(args["name"]), vars: map[string]*yaml.Node{}, task: true}
 	why := ""
+	m := mapping(n)
+	var taskBecome *bool
+	if b, ok := becomeValue(m["become"]); ok {
+		taskBecome = &b
+	}
 	for _, k := range sortedKeys(args) {
 		switch {
 		case k == "name":
 		case entryOptions[k] != "":
 			why = firstNonEmpty(why, call.setEntry(k, args[k]))
+		case k == "public" && mod == "import_role" && truthy(scalar(args[k])):
+		case k == "apply" && mod == "include_role":
+			why = firstNonEmpty(why, call.setApply(args[k], taskBecome))
 		default:
 			why = firstNonEmpty(why, "sets "+k+" on "+mod+", which the converter can't translate yet")
 		}
 	}
-	m := mapping(n)
 	for _, k := range sortedKeys(m) {
 		switch {
 		case k == "loop" && mod == "import_role":

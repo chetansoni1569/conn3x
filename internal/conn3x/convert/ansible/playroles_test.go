@@ -123,6 +123,109 @@ func TestConvertPlayRolesEntryFiles(t *testing.T) {
 	}
 }
 
+func TestConvertPlayRolesOptions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		play, want string
+	}{
+		"import_role public true": {
+			play: "- hosts: all\n  tasks:\n    - import_role:\n        name: web\n        public: true\n",
+		},
+		"include_role apply become true": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: true}\n",
+			want: "ssh_become = true",
+		},
+		"include_role apply become false": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: false}\n",
+			want: "ssh_become = false",
+		},
+		"matching task and apply become": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: true}\n      become: true\n",
+			want: "ssh_become = true",
+		},
+		"matching parsed task and apply become": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: on}\n      become: yes\n",
+			want: "ssh_become = true",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := convertPlay(t, tc.play)
+			hcl := string(res.HCL)
+			if len(res.Review) != 0 || strings.Contains(hcl, "TODO(convert):") {
+				t.Fatalf("supported options left for review or TODO:\nreview: %+v\n%s", res.Review, hcl)
+			}
+			if !strings.Contains(hcl, `module "web"`) {
+				t.Fatalf("no generated role module:\n%s", hcl)
+			}
+			normalized := strings.Join(strings.Fields(hcl), " ")
+			if tc.want != "" && !strings.Contains(normalized, tc.want) {
+				t.Fatalf("module lacks %q:\n%s", tc.want, hcl)
+			}
+		})
+	}
+}
+
+func TestConvertPlayRolesOptionsRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		play, want string
+	}{
+		"import_role public false": {
+			play: "- hosts: all\n  tasks:\n    - import_role:\n        name: web\n        public: false\n",
+			want: "sets public on import_role",
+		},
+		"include_role public true": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        public: true\n",
+			want: "sets public on include_role",
+		},
+		"apply tags": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {tags: [deploy]}\n",
+			want: "sets tags in include_role apply",
+		},
+		"apply environment": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {environment: {PATH: /bin}}\n",
+			want: "sets environment in include_role apply",
+		},
+		"apply become and unsupported key": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: true, tags: [deploy]}\n",
+			want: "sets tags in include_role apply",
+		},
+		"apply non-mapping": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: true\n",
+			want: "sets apply to something other than a mapping",
+		},
+		"apply empty mapping": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {}\n",
+			want: "sets apply without a become key",
+		},
+		"conflicting task and apply become": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: false}\n      become: true\n",
+			want: "sets conflicting become values",
+		},
+		"invalid apply become": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: maybe}\n",
+			want: "sets become to something other than true or false",
+		},
+		"templated apply become": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: '{{ should_become }}'}\n",
+			want: "sets become to something other than true or false",
+		},
+		"invalid task become": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: {become: true}\n      become: maybe\n",
+			want: "sets become to something other than true or false",
+		},
+		"templated task become": {
+			play: "- hosts: all\n  tasks:\n    - include_role:\n        name: web\n      become: '{{ should_become }}'\n",
+			want: "sets become to something other than true or false",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := convertPlay(t, tc.play)
+			if strings.Contains(string(res.HCL), `module "web"`) || len(res.Review) != 1 || !strings.Contains(res.Review[0].Reason, tc.want) {
+				t.Fatalf("expected review containing %q, got %+v\n%s", tc.want, res.Review, res.HCL)
+			}
+		})
+	}
+}
+
 // A looped include_role runs the role once per item, one after another as
 // Ansible does, so each item is a module waiting for the one before, not a
 // for_each. The role converts into its own directory with the loop

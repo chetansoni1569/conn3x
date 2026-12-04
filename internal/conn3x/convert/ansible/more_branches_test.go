@@ -100,15 +100,14 @@ func TestConvertPlayRolesBecomeWords(t *testing.T) {
 
 func TestConvertPlayRolesRefusesMore(t *testing.T) {
 	for play, want := range map[string]string{
-		"- hosts: all\n  roles:\n    - role: web\n      tags: [never]\n":                                    neverReason,
-		"- hosts: all\n  tags: never\n  roles:\n    - web\n":                                                neverReason,
-		"- hosts: all\n  roles:\n    - role: ''\n":                                                          "runs a role without naming it",
-		"- hosts: all\n  roles:\n    - '{{ r }}'\n":                                                         "names its role with a Jinja expression",
-		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n      tags: [never]\n":             neverReason,
-		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        tasks_from: ''\n":          "sets tasks_from to something other than a file name",
-		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        apply: { become: true }\n": "sets apply on include_role",
-		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n      when: x\n":                   "sets when on include_role",
-		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n      register: r\n":               "sets register on include_role",
+		"- hosts: all\n  roles:\n    - role: web\n      tags: [never]\n":                           neverReason,
+		"- hosts: all\n  tags: never\n  roles:\n    - web\n":                                       neverReason,
+		"- hosts: all\n  roles:\n    - role: ''\n":                                                 "runs a role without naming it",
+		"- hosts: all\n  roles:\n    - '{{ r }}'\n":                                                "names its role with a Jinja expression",
+		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n      tags: [never]\n":    neverReason,
+		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n        tasks_from: ''\n": "sets tasks_from to something other than a file name",
+		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n      when: x\n":          "sets when on include_role",
+		"- hosts: all\n  tasks:\n    - include_role:\n        name: web\n      register: r\n":      "sets register on include_role",
 	} {
 		res := convertPlay(t, play)
 		if strings.Contains(string(res.HCL), "module ") || len(res.Review) == 0 || !strings.Contains(reasons(res), want) {
