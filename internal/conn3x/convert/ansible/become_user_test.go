@@ -80,6 +80,14 @@ func TestConvertPipAndGemTaskBecomeUser(t *testing.T) {
 	}
 }
 
+func TestGemBecomeUserRequiresUserInstall(t *testing.T) {
+	res := convertString(t, "- hosts: web\n  become: true\n  tasks:\n    - gem: {name: rake, user_install: false}\n      become_user: app\n")
+	const want = "can't be a gem step: user only applies with user_install = true; a system-wide install runs as the connecting user"
+	if res.Converted != 0 || len(res.Review) != 1 || res.Review[0].Reason != want {
+		t.Fatalf("converted %d, review %+v, want %q", res.Converted, res.Review, want)
+	}
+}
+
 func TestConvertPipAndGemBecomeUserRootOrOff(t *testing.T) {
 	for _, tc := range []struct {
 		name, play, become, user, task string

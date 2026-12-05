@@ -628,6 +628,9 @@ func gemModule(in *input) ([]step, string) {
 		}
 	}
 	d := gem.Desired{Name: in.text("name"), UserInstall: in.bool("user_install", true), Version: in.text("version")}
+	if in.has("become_user") {
+		d.User = in.str("become_user")
+	}
 	d.State = gem.State(in.state("present", "present", "latest", "absent"))
 	if in.problem != "" {
 		return nil, in.problem
@@ -636,7 +639,9 @@ func gemModule(in *input) ([]step, string) {
 		return nil, "can't be a gem step: " + err.Error()
 	}
 	attrs := []attr{s("name", d.Name)}
-	attrs = in.optional(attrs, "user", "become_user")
+	if in.has("become_user") {
+		attrs = append(attrs, s("user", d.User))
+	}
 	if d.Version != "" {
 		attrs = append(attrs, s("version", d.Version))
 	}
