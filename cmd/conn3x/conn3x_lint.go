@@ -68,6 +68,15 @@ func runLint(dirs []string, asJSON, asSARIF bool, stdout, stderr io.Writer) int 
 	if len(dirs) == 0 {
 		dirs = []string{"."}
 	}
+	var workingDir string
+	if asSARIF {
+		var err error
+		workingDir, err = os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: %s\n", termsafe.Escape(err.Error()))
+			return 1
+		}
+	}
 	var all []lint.Finding
 	for _, d := range dirs {
 		found, err := lint.Dir(d)
@@ -77,7 +86,11 @@ func runLint(dirs []string, asJSON, asSARIF bool, stdout, stderr io.Writer) int 
 		}
 		if asSARIF {
 			for i := range found {
-				rel, err := filepath.Rel(d, found[i].File)
+				path := found[i].File
+				if !filepath.IsAbs(path) {
+					path = filepath.Join(workingDir, path)
+				}
+				rel, err := filepath.Rel(workingDir, path)
 				if err != nil {
 					fmt.Fprintf(stderr, "Error: %s\n", termsafe.Escape(err.Error()))
 					return 1

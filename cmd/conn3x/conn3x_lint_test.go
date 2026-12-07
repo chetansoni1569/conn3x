@@ -60,11 +60,13 @@ func TestLintExitCodesAndJSON(t *testing.T) {
 }
 
 func TestLintSARIFOutput(t *testing.T) {
-	dir := t.TempDir()
+	workingDir := t.TempDir()
+	dir := filepath.Join(workingDir, "linted")
 	subdir := filepath.Join(dir, "sub dir")
-	if err := os.Mkdir(subdir, 0o755); err != nil {
+	if err := os.MkdirAll(subdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Chdir(workingDir)
 	src := `circuit "c" {
   step "s" {
     download {
@@ -81,14 +83,14 @@ func TestLintSARIFOutput(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if code := runLint([]string{dir}, false, true, &out, &errOut); code != 1 {
+	if code := runLint([]string{"linted"}, false, true, &out, &errOut); code != 1 {
 		t.Fatalf("exit %d, err %q", code, errOut.String())
 	}
 	var textOut bytes.Buffer
-	if code := runLint([]string{dir}, false, false, &textOut, &errOut); code != 1 {
+	if code := runLint([]string{"linted"}, false, false, &textOut, &errOut); code != 1 {
 		t.Fatalf("text exit %d, err %q", code, errOut.String())
 	}
-	textPath := filepath.Join(subdir, "main.circuit.hcl")
+	textPath := filepath.Join("linted", "sub dir", "main.circuit.hcl")
 	for _, want := range []string{
 		textPath + ":3:5: C3X001 download-checksum:",
 		textPath + ":6:5: C3X101 command-guard:",
@@ -186,7 +188,7 @@ func TestLintSARIFOutput(t *testing.T) {
 			t.Errorf("unexpected result: %+v", result)
 			continue
 		}
-		if result.PhysicalLocation.ArtifactLocation.URI != "sub%20dir/main.circuit.hcl" ||
+		if result.PhysicalLocation.ArtifactLocation.URI != "linted/sub%20dir/main.circuit.hcl" ||
 			result.PhysicalLocation.Region.StartLine != want.line ||
 			result.PhysicalLocation.Region.StartColumn != want.column {
 			t.Errorf("wrong location for %s: %+v", result.RuleID, result.PhysicalLocation)
