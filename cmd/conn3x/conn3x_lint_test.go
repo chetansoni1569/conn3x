@@ -140,7 +140,7 @@ func TestLintSARIFOutput(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("invalid SARIF JSON %q: %v", out.String(), err)
 	}
-	if got.Schema != sarifSchema || got.Version != "2.1.0" || len(got.Runs) != 1 {
+	if got.Schema != "https://json.schemastore.org/sarif-2.1.0.json" || got.Version != "2.1.0" || len(got.Runs) != 1 {
 		t.Fatalf("SARIF envelope: schema %q, version %q, runs %d", got.Schema, got.Version, len(got.Runs))
 	}
 
