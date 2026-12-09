@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/opentofu/opentofu/internal/command"
+	"github.com/opentofu/opentofu/internal/conn3x/lint"
 	"github.com/opentofu/opentofu/internal/conn3x/version"
 )
 
@@ -112,6 +113,7 @@ func TestLintSARIFOutput(t *testing.T) {
 					Rules          []struct {
 						ID               string `json:"id"`
 						Name             string `json:"name"`
+						HelpURI          string `json:"helpUri"`
 						ShortDescription struct {
 							Text string `json:"text"`
 						} `json:"shortDescription"`
@@ -127,15 +129,17 @@ func TestLintSARIFOutput(t *testing.T) {
 				Message struct {
 					Text string `json:"text"`
 				} `json:"message"`
-				PhysicalLocation struct {
-					ArtifactLocation struct {
-						URI string `json:"uri"`
-					} `json:"artifactLocation"`
-					Region struct {
-						StartLine   int `json:"startLine"`
-						StartColumn int `json:"startColumn"`
-					} `json:"region"`
-				} `json:"physicalLocation"`
+				Locations []struct {
+					PhysicalLocation struct {
+						ArtifactLocation struct {
+							URI string `json:"uri"`
+						} `json:"artifactLocation"`
+						Region struct {
+							StartLine   int `json:"startLine"`
+							StartColumn int `json:"startColumn"`
+						} `json:"region"`
+					} `json:"physicalLocation"`
+				} `json:"locations"`
 			} `json:"results"`
 		} `json:"runs"`
 	}
@@ -167,7 +171,8 @@ func TestLintSARIFOutput(t *testing.T) {
 	}
 	for _, rule := range driver.Rules {
 		want, ok := wantRules[rule.ID]
-		if !ok || rule.Name != want.name || rule.DefaultConfiguration.Level != want.level || rule.ShortDescription.Text != want.description {
+		if !ok || rule.Name != want.name || rule.DefaultConfiguration.Level != want.level ||
+			rule.ShortDescription.Text != want.description || rule.HelpURI != "https://docs.conn3x.org/reference/cli/lint" {
 			t.Errorf("unexpected rule metadata: %+v", rule)
 		}
 	}
@@ -188,10 +193,65 @@ func TestLintSARIFOutput(t *testing.T) {
 			t.Errorf("unexpected result: %+v", result)
 			continue
 		}
-		if result.PhysicalLocation.ArtifactLocation.URI != "linted/sub%20dir/main.circuit.hcl" ||
-			result.PhysicalLocation.Region.StartLine != want.line ||
-			result.PhysicalLocation.Region.StartColumn != want.column {
-			t.Errorf("wrong location for %s: %+v", result.RuleID, result.PhysicalLocation)
+		if len(result.Locations) != 1 {
+			t.Errorf("got %d locations for %s, want 1", len(result.Locations), result.RuleID)
+			continue
+		}
+		location := result.Locations[0].PhysicalLocation
+		if location.ArtifactLocation.URI != "linted/sub%20dir/main.circuit.hcl" ||
+			location.Region.StartLine != want.line ||
+			location.Region.StartColumn != want.column {
+			t.Errorf("wrong location for %s: %+v", result.RuleID, location)
+		}
+	}
+}
+
+func TestLintSARIFRuleDescriptions(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := runLint([]string{t.TempDir()}, false, true, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d, output %q, err %q", code, out.String(), errOut.String())
+	}
+	var got struct {
+		Runs []struct {
+			Tool struct {
+				Driver struct {
+					InformationURI string `json:"informationUri"`
+					Rules          []struct {
+						ID               string `json:"id"`
+						HelpURI          string `json:"helpUri"`
+						ShortDescription struct {
+							Text string `json:"text"`
+						} `json:"shortDescription"`
+					} `json:"rules"`
+				} `json:"driver"`
+			} `json:"tool"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("invalid SARIF JSON %q: %v", out.String(), err)
+	}
+	if len(got.Runs) != 1 {
+		t.Fatalf("got %d SARIF runs, want 1", len(got.Runs))
+	}
+	driver := got.Runs[0].Tool.Driver
+	const docsURL = "https://docs.conn3x.org/reference/cli/lint"
+	if driver.InformationURI != docsURL {
+		t.Fatalf("driver information URI %q", driver.InformationURI)
+	}
+
+	ruleIDs := make(map[string]bool, len(driver.Rules))
+	for _, rule := range driver.Rules {
+		ruleIDs[rule.ID] = true
+		if strings.TrimSpace(rule.ShortDescription.Text) == "" {
+			t.Errorf("SARIF rule %s has an empty description", rule.ID)
+		}
+		if rule.HelpURI != docsURL {
+			t.Errorf("SARIF rule %s has help URI %q", rule.ID, rule.HelpURI)
+		}
+	}
+	for id := range lint.Rules {
+		if !ruleIDs[id] {
+			t.Errorf("SARIF output is missing rule %s", id)
 		}
 	}
 }

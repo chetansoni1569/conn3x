@@ -158,6 +158,7 @@ type sarifRule struct {
 	ID                   string                 `json:"id"`
 	Name                 string                 `json:"name"`
 	ShortDescription     sarifMessage           `json:"shortDescription"`
+	HelpURI              string                 `json:"helpUri"`
 	DefaultConfiguration sarifRuleConfiguration `json:"defaultConfiguration"`
 }
 
@@ -170,9 +171,13 @@ type sarifMessage struct {
 }
 
 type sarifIssue struct {
-	RuleID           string                `json:"ruleId"`
-	Level            string                `json:"level"`
-	Message          sarifMessage          `json:"message"`
+	RuleID    string          `json:"ruleId"`
+	Level     string          `json:"level"`
+	Message   sarifMessage    `json:"message"`
+	Locations []sarifLocation `json:"locations"`
+}
+
+type sarifLocation struct {
 	PhysicalLocation sarifPhysicalLocation `json:"physicalLocation"`
 }
 
@@ -215,6 +220,7 @@ func sarifOutput(findings []lint.Finding) sarifLog {
 			ID:               rule.ID,
 			Name:             rule.Name,
 			ShortDescription: sarifMessage{Text: sarifRuleDescriptions[id]},
+			HelpURI:          "https://docs.conn3x.org/reference/cli/lint",
 			DefaultConfiguration: sarifRuleConfiguration{
 				Level: string(rule.Severity),
 			},
@@ -227,13 +233,15 @@ func sarifOutput(findings []lint.Finding) sarifLog {
 			RuleID:  finding.Rule.ID,
 			Level:   string(finding.Rule.Severity),
 			Message: sarifMessage{Text: finding.Message},
-			PhysicalLocation: sarifPhysicalLocation{
-				ArtifactLocation: sarifArtifactLocation{URI: finding.File},
-				Region: sarifRegion{
-					StartLine:   finding.Line,
-					StartColumn: finding.Column,
+			Locations: []sarifLocation{{
+				PhysicalLocation: sarifPhysicalLocation{
+					ArtifactLocation: sarifArtifactLocation{URI: finding.File},
+					Region: sarifRegion{
+						StartLine:   finding.Line,
+						StartColumn: finding.Column,
+					},
 				},
-			},
+			}},
 		})
 	}
 
