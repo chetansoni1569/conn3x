@@ -1129,6 +1129,7 @@ var modules = map[string]func(*input) ([]step, string){
 	"iptables":                iptablesModule,
 	"seboolean":               sebooleanModule,
 	"sefcontext":              sefcontextModule,
+	"selinux_permissive":      selinuxPermissiveModule,
 	"nmcli":                   nmcliModule,
 	"seport":                  seportModule,
 	"get_url":                 getURLModule,
@@ -3224,6 +3225,13 @@ func sefcontextModule(in *input) ([]step, string) {
 	in.state("present", "present")
 	in.ignore("reload")
 	return one("selinux_fcontext", []attr{s("target", in.str("target")), s("setype", in.str("setype"))})
+}
+
+func selinuxPermissiveModule(in *input) ([]step, string) {
+	return one("selinux_permissive", []attr{
+		s("domain", in.str("name")),
+		{key: "permissive", val: cty.BoolVal(in.bool("permissive", true))},
+	})
 }
 
 // seportModule converts community.general.seport for one port or range.

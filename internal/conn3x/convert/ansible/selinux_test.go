@@ -34,3 +34,10 @@ func TestConvertSELinuxMode(t *testing.T) {
 		}
 	}
 }
+
+func TestConvertSELinuxPermissiveKeepsUnsupportedFieldsForReview(t *testing.T) {
+	res := convertString(t, "- hosts: all\n  tasks:\n    - community.general.selinux_permissive: { name: httpd_t, permissive: true, state: present }\n")
+	if res.Converted != 0 || len(res.Review) != 1 || !strings.Contains(res.Review[0].Reason, "state") || !strings.Contains(string(res.HCL), "TODO(convert)") {
+		t.Fatalf("conversion = %s; converted %d; review %+v", res.HCL, res.Converted, res.Review)
+	}
+}
