@@ -12,7 +12,7 @@ import (
 
 type tlsVars struct {
 	Port, KeyFile, KnownHosts, Type, Group string
-	Days                                   int
+	Days, DHSize                           int
 }
 
 // A key and a self-signed certificate made on the host: the next plan is
@@ -28,10 +28,10 @@ func TestTLSKeyAndCert(t *testing.T) {
 				group = "wheel"
 			}
 			w := newWorkdir(t, "tls")
-			write := func(typ string, days int) {
-				w.writeAs("main.circuit.hcl", tlsVars{h.port, h.keyFile, h.knownHosts, typ, group, days})
+			write := func(typ string, days, dhSize int) {
+				w.writeAs("main.circuit.hcl", tlsVars{h.port, h.keyFile, h.knownHosts, typ, group, days, dhSize})
 			}
-			write("ecdsa", 365)
+			write("ecdsa", 365, 2048)
 			w.mustConn3x("init", "-no-color")
 			w.mustConn3x("apply", "-auto-approve", "-no-color")
 			key := func() string { return h.exec("", "sh", "-c", "openssl pkey -in /etc/conn3x-tls/web.key -pubout") }
@@ -47,6 +47,14 @@ func TestTLSKeyAndCert(t *testing.T) {
 			if out := w.mustConn3x("plan", "-no-color"); !strings.Contains(out, "No changes.") {
 				t.Fatalf("plan after apply:\n%s", out)
 			}
+			write("ecdsa", 365, 3072)
+			if out := w.mustConn3x("plan", "-no-color"); strings.Contains(out, "No changes.") || !strings.Contains(out, "dh_params") {
+				t.Fatalf("size change should plan DH parameter regeneration:\n%s", out)
+			}
+			w.mustConn3x("apply", "-auto-approve", "-no-color")
+			if out := w.mustConn3x("plan", "-no-color"); !strings.Contains(out, "No changes.") {
+				t.Fatalf("plan after changing DH size:\n%s", out)
+			}
 
 			before := key()
 			h.exec("", "chmod", "0644", "/etc/conn3x-tls/web.key")
@@ -55,7 +63,7 @@ func TestTLSKeyAndCert(t *testing.T) {
 				t.Fatalf("after a chmod by hand: mode %s, same key %v; want 640 and the same key", got, key() == before)
 			}
 
-			write("rsa", 365)
+			write("rsa", 365, 3072)
 			w.mustConn3x("apply", "-auto-approve", "-no-color")
 			if !strings.Contains(key(), "BEGIN PUBLIC KEY") || key() == before {
 				t.Fatal("type = rsa kept the ECDSA key")

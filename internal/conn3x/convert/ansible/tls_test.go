@@ -11,6 +11,8 @@ import (
 func TestConvertTLS(t *testing.T) {
 	for task, wants := range map[string][]string{
 		"community.crypto.openssl_privatekey: {path: /etc/pki/web.key}":                                                                  {"tls_private_key {", `path = "/etc/pki/web.key"`, "bits = 4096"},
+		"community.crypto.openssl_dhparam: {path: /etc/ssl/dh.pem}":                                                                      {"tls_dh_params {", `path = "/etc/ssl/dh.pem"`, "size = 4096"},
+		"community.crypto.openssl_dhparam: {path: /etc/ssl/dh.pem, size: 2048, mode: '0640', owner: root, group: ssl}":                   {"size  = 2048", `mode  = "0640"`, `owner = "root"`, `group = "ssl"`},
 		"community.crypto.openssl_privatekey: {path: /k, type: ECC, curve: secp384r1, mode: '0640'}":                                     {`type  = "ecdsa"`, `curve = "P-384"`, `mode  = "0640"`},
 		"community.crypto.openssl_privatekey: {path: /k, type: Ed25519, group: nginx}":                                                   {`type  = "ed25519"`, `group = "nginx"`},
 		"community.crypto.openssl_csr: {path: /c, privatekey_path: /k, common_name: web1}":                                               {"tls_csr {", `common_name = "web1"`, `dns_names   = ["web1"]`},
@@ -28,6 +30,8 @@ func TestConvertTLS(t *testing.T) {
 		}
 	}
 	for task, reason := range map[string]string{
+		"community.crypto.openssl_dhparam: {path: /k, force: true}":                                                      "sets force",
+		"community.crypto.openssl_dhparam: {path: /k, size: 1024}":                                                       "sets size",
 		"community.crypto.openssl_privatekey: {path: /k, passphrase: x}":                                                 "passphrase",
 		"community.crypto.openssl_privatekey: {path: /k, mode: '0644'}":                                                  "anyone read",
 		"community.crypto.openssl_privatekey: {path: /k, size: 1024}":                                                    "2048, 3072 or 4096",

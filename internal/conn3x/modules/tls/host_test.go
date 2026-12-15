@@ -106,6 +106,61 @@ func TestReadKey(t *testing.T) {
 	}
 }
 
+func TestReadDHParams(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		stdout string
+		want   DHParamsState
+	}{
+		"missing":     {"", DHParamsState{}},
+		"valid":       {"644 root ssl\nDH Parameters: (2048 bit)\n    P: ...\n", DHParamsState{Exists: true, Size: 2048, Mode: "0644", Owner: "root", Group: "ssl"}},
+		"unparseable": {"600 root root\nnot a DH parameter file\n", DHParamsState{Exists: true, Mode: "0600", Owner: "root", Group: "root"}},
+	} {
+		got, err := ReadDHParams(ctx, &queue{res: []ssh.Result{out(tc.stdout)}}, "/dh.pem")
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %+v, %v; want %+v", name, got, err, tc.want)
+		}
+	}
+	if _, err := ReadDHParams(ctx, &queue{res: []ssh.Result{out("odd output\n")}}, "/dh.pem"); err == nil {
+		t.Fatal("accepted bad stat output")
+	}
+}
+
+func TestApplyDHParams(t *testing.T) {
+	ctx := context.Background()
+	valid := out("644 root ssl\nDH Parameters: (2048 bit)\nP: ...\n")
+	for _, tc := range []struct {
+		name    string
+		initial ssh.Result
+		wantGen bool
+	}{
+		{"missing generated", out(""), true},
+		{"valid kept", valid, false},
+		{"broken regenerated", out("600 root root\nnot DH params\n"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &queue{res: []ssh.Result{tc.initial, {}, valid}}
+			d := DHParams{Path: "/etc/ssl/dh.pem", Size: 2048, Mode: "0644", Group: "ssl"}
+			if err := ApplyDHParams(ctx, q, d); err != nil {
+				t.Fatal(err)
+			}
+			generated := strings.Contains(q.cmds[1], "openssl dhparam -out")
+			if generated != tc.wantGen || !strings.Contains(q.cmds[1], `mktemp "$(dirname -- "$p")/.conn3x.XXXXXX"`) || !strings.Contains(q.cmds[1], "mv") || !strings.Contains(q.cmds[1], "chmod 0644") {
+				t.Errorf("write script did not follow expectations (generated %t):\n%s", generated, q.cmds[1])
+			}
+		})
+	}
+	for want, d := range map[string]DHParams{
+		"absolute path":     {Path: "dh.pem"},
+		"multiple of 256":   {Path: "/dh.pem", Size: 2050},
+		"four octal digits": {Path: "/dh.pem", Mode: "644"},
+	} {
+		if err := d.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v, want %q", d, err, want)
+		}
+	}
+}
+
 func TestApplyKey(t *testing.T) {
 	ctx := context.Background()
 	ec := pubPEM(t, &ecKey(t, elliptic.P256()).PublicKey)
