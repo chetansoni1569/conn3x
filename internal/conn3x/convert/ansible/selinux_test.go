@@ -41,3 +41,15 @@ func TestConvertSELinuxPermissiveKeepsUnsupportedFieldsForReview(t *testing.T) {
 		t.Fatalf("conversion = %s; converted %d; review %+v", res.HCL, res.Converted, res.Review)
 	}
 }
+
+func TestConvertSELinuxPermissiveRequiresDomainAndPermissive(t *testing.T) {
+	for task, reason := range map[string]string{
+		"community.general.selinux_permissive: { permissive: true }": "domain or name",
+		"community.general.selinux_permissive: { domain: httpd_t }":  "requires permissive",
+	} {
+		res := convertString(t, "- hosts: all\n  tasks:\n    - "+task+"\n")
+		if res.Converted != 0 || len(res.Review) != 1 || !strings.Contains(res.Review[0].Reason, reason) {
+			t.Errorf("%s: converted %d, review %+v", task, res.Converted, res.Review)
+		}
+	}
+}

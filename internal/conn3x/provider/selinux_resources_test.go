@@ -4,12 +4,49 @@
 package provider
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/zclconf/go-cty/cty"
 
+	"github.com/opentofu/opentofu/internal/conn3x/transport/ssh"
 	"github.com/opentofu/opentofu/internal/providers"
 )
+
+type permissiveCleanupRunner struct{ commands []string }
+
+func (r *permissiveCleanupRunner) Run(_ context.Context, cmd string, _ []byte) (ssh.Result, error) {
+	r.commands = append(r.commands, cmd)
+	return ssh.Result{Stdout: []byte("Builtin Permissive Types\nCustomized Permissive Types\nhttpd_t\n")}, nil
+}
+
+func TestSELinuxPermissiveCleanupRespectsPriorDesiredState(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		permissive cty.Value
+		wantDelete bool
+	}{
+		{"false leaves later customization", cty.False, false},
+		{"true preserves cleanup", cty.True, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &permissiveCleanupRunner{}
+			h := &hostConn{runner: runner}
+			prior := cty.ObjectVal(map[string]cty.Value{"domain": cty.StringVal("httpd_t"), "permissive": tc.permissive})
+			if err := removeSELinuxPermissive(context.Background(), h, prior); err != nil {
+				t.Fatal(err)
+			}
+			deleted := false
+			for _, cmd := range runner.commands {
+				deleted = deleted || strings.Contains(cmd, "semanage permissive -d ")
+			}
+			if deleted != tc.wantDelete {
+				t.Errorf("deleted customization = %t, want %t; commands: %v", deleted, tc.wantDelete, runner.commands)
+			}
+		})
+	}
+}
 
 func TestSELinuxPlan(t *testing.T) {
 	for rt, c := range map[string]struct {

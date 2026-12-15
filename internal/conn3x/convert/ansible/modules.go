@@ -3228,9 +3228,21 @@ func sefcontextModule(in *input) ([]step, string) {
 }
 
 func selinuxPermissiveModule(in *input) ([]step, string) {
+	if !in.has("permissive") {
+		return nil, "requires permissive to be set"
+	}
+	domain := in.str("domain")
+	if in.has("domain") {
+		in.ignore("name")
+	} else {
+		domain = in.str("name")
+	}
+	if domain == "" {
+		return nil, "requires domain or name"
+	}
 	return one("selinux_permissive", []attr{
-		s("domain", in.str("name")),
-		{key: "permissive", val: cty.BoolVal(in.bool("permissive", true))},
+		s("domain", domain),
+		{key: "permissive", val: cty.BoolVal(in.bool("permissive", false))},
 	})
 }
 

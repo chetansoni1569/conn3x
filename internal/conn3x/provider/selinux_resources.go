@@ -305,6 +305,13 @@ func applySELinuxPermissive(ctx context.Context, req providers.ApplyResourceChan
 			return withSync(planned, true), nil
 		},
 		func(ctx context.Context, h *hostConn, prior cty.Value) error {
-			return selinux.DeletePermissive(ctx, h, permissiveFrom(prior))
+			return removeSELinuxPermissive(ctx, h, prior)
 		})
+}
+
+func removeSELinuxPermissive(ctx context.Context, h *hostConn, prior cty.Value) error {
+	if !prior.GetAttr("permissive").True() {
+		return nil
+	}
+	return selinux.DeletePermissive(ctx, h, permissiveFrom(prior))
 }
