@@ -255,6 +255,7 @@ func selinuxPermissiveSchema() providers.Schema {
 			"revision":   revisionAttr(),
 			"domain":     {Type: cty.String, Required: true, Description: "SELinux domain ending in _t, such as httpd_t."},
 			"permissive": {Type: cty.Bool, Optional: true, Computed: true, Description: "Whether the domain should be permissive. Defaults to true."},
+			"on_remove":  {Type: cty.String, Optional: true, Computed: true, Description: "\"forget\" (default) leaves the customization, \"delete\" removes it when permissive is true."},
 			"in_sync":    {Type: cty.Bool, Computed: true, Description: "Whether the domain has the requested permissive state, or SELinux is disabled."},
 		},
 		BlockTypes: map[string]*configschema.NestedBlock{"ssh": connectionBlock()},
@@ -266,13 +267,15 @@ func permissiveFrom(v cty.Value) selinux.Permissive {
 }
 
 func validateSELinuxPermissive(cfg cty.Value) tfdiags.Diagnostics {
-	if cfg.IsNull() || !cfg.GetAttr("domain").IsKnown() {
-		return nil
+	var diags tfdiags.Diagnostics
+	if cfg.IsNull() || !settled(cfg) {
+		return diags
 	}
+	diags = diags.Append(validateOnRemove(cfg))
 	if err := permissiveFrom(cfg).Validate(); err != nil {
-		return tfdiags.Diagnostics{}.Append(attrError("domain", err.Error()))
+		diags = diags.Append(attrError("domain", err.Error()))
 	}
-	return nil
+	return diags
 }
 
 func planSELinuxPermissive(req providers.PlanResourceChangeRequest) providers.PlanResourceChangeResponse {

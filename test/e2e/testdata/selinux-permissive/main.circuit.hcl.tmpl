@@ -11,6 +11,7 @@ circuit "web" {
   {{if .Domain}}step "httpd_permissive" {
     selinux_permissive {
       domain = "{{.Domain}}"
+      on_remove = "delete"
     }
   }
   {{end}}

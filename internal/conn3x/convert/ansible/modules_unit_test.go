@@ -35,7 +35,7 @@ func TestConvertModuleArguments(t *testing.T) {
 		"community.general.selinux_permissive: { name: httpd_t, permissive: true }":                                                         {"selinux_permissive {", `domain     = "httpd_t"`, "permissive = true"},
 		"community.general.selinux_permissive: { name: httpd_t, permissive: false }":                                                        {`domain     = "httpd_t"`, "permissive = false"},
 		"community.general.selinux_permissive: { domain: httpd_t, permissive: true }":                                                       {`domain     = "httpd_t"`, "permissive = true"},
-		"community.general.selinux_permissive: { domain: documented_t, name: alias_t, permissive: true }":                                   {`domain     = "documented_t"`, "permissive = true"},
+		"community.general.selinux_permissive: { domain: documented_t, name: documented_t, permissive: true }":                              {`domain     = "documented_t"`, "permissive = true"},
 		"community.general.parted: { device: /dev/sdb, number: 1, state: present, part_start: 1MiB }":                                       {"partition {", `start  = "1MiB"`, `end    = "100%"`, `label  = "msdos"`},
 		"parted: { device: /dev/sdb, number: 2, state: present, part_start: 1GiB, part_end: 20GiB, label: gpt, flags: [lvm], resize: yes }": {`label  = "gpt"`, `flags  = ["lvm"]`, "resize = true"},
 		"community.windows.win_dns_record: { name: web, type: A, value: 10.0.0.5, zone: example.com }":                                      {"windows_dns_record {", `values = ["10.0.0.5"]`, `zone   = "example.com"`, "doesn't look at aging"},

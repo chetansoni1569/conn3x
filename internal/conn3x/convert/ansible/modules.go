@@ -3233,7 +3233,9 @@ func selinuxPermissiveModule(in *input) ([]step, string) {
 	}
 	domain := in.str("domain")
 	if in.has("domain") {
-		in.ignore("name")
+		if in.has("name") && in.str("name") != domain {
+			return nil, "sets different values for domain and its name alias; check which domain Ansible will use"
+		}
 	} else {
 		domain = in.str("name")
 	}

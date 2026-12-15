@@ -131,7 +131,18 @@ func TestApplyPermissive(t *testing.T) {
 			if tc.wantCmd == "" && (strings.Contains(got, "semanage permissive -a ") || strings.Contains(got, "semanage permissive -d ")) {
 				t.Errorf("unexpected change command:\n%s", got)
 			}
+			if strings.Contains(tc.wantCmd, "permissive -a ") && !r.customized["httpd_t"] {
+				t.Error("permissive domain was not recorded as customized")
+			}
+			if strings.Contains(tc.wantCmd, "permissive -d ") && r.customized["httpd_t"] {
+				t.Error("removed domain remains customized")
+			}
 		})
+	}
+	if err := ApplyPermissive(context.Background(), &permissiveRunner{
+		out: "Builtin Permissive Types\nhttpd_t\nCustomized Permissive Types\n",
+	}, Permissive{Domain: "httpd_t"}, false); err == nil || !strings.Contains(err.Error(), "permissive by policy") {
+		t.Fatalf("making a policy-permissive domain enforcing = %v", err)
 	}
 	if err := ApplyPermissive(context.Background(), &permissiveRunner{}, Permissive{Domain: "httpd_t"}, true); err != nil {
 		t.Fatal(err)

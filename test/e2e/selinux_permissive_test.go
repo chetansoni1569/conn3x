@@ -13,6 +13,26 @@ import (
 
 type selinuxPermissiveVars struct{ Port, KeyFile, KnownHosts, Domain string }
 
+// The CI containers have SELinux disabled. As with selinux_port, applying
+// the step is a no-op and the next plan should be empty; the enabled-host
+// test below covers semanage itself when such a host is available.
+func TestSELinuxPermissiveWithoutSELinux(t *testing.T) {
+	for _, image := range linuxImages {
+		t.Run(image, func(t *testing.T) {
+			h := startHost(t, image)
+			w := newWorkdir(t, "selinux-permissive-disabled")
+			w.writeAs("main.circuit.hcl", selinuxPermissiveVars{h.port, h.keyFile, h.knownHosts, "httpd_t"})
+			w.mustConn3x("init", "-no-color")
+			if out := w.mustConn3x("apply", "-auto-approve", "-no-color"); !strings.Contains(out, "1 added") {
+				t.Fatalf("apply:\n%s", out)
+			}
+			if out := w.mustConn3x("plan", "-no-color"); !strings.Contains(out, "No changes.") {
+				t.Fatalf("plan after apply is not empty:\n%s", out)
+			}
+		})
+	}
+}
+
 // The images normally have SELinux disabled. When run with an enabled host
 // image, exercise the real semanage add, read and delete cycle.
 func TestSELinuxPermissive(t *testing.T) {

@@ -53,3 +53,10 @@ func TestConvertSELinuxPermissiveRequiresDomainAndPermissive(t *testing.T) {
 		}
 	}
 }
+
+func TestConvertSELinuxPermissiveReviewsConflictingAlias(t *testing.T) {
+	res := convertString(t, "- hosts: all\n  tasks:\n    - community.general.selinux_permissive: { domain: a_t, name: b_t, permissive: true }\n")
+	if res.Converted != 0 || len(res.Review) != 1 || !strings.Contains(res.Review[0].Reason, "different values") {
+		t.Fatalf("conversion = %s; converted %d; review %+v", res.HCL, res.Converted, res.Review)
+	}
+}
