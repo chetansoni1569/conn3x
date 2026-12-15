@@ -20,7 +20,7 @@ func TestSELinuxPermissiveWithoutSELinux(t *testing.T) {
 	for _, image := range linuxImages {
 		t.Run(image, func(t *testing.T) {
 			h := startHost(t, image)
-			w := newWorkdir(t, "selinux-permissive-disabled")
+			w := newWorkdir(t, "selinux-permissive")
 			w.writeAs("main.circuit.hcl", selinuxPermissiveVars{h.port, h.keyFile, h.knownHosts, "httpd_t"})
 			w.mustConn3x("init", "-no-color")
 			if out := w.mustConn3x("apply", "-auto-approve", "-no-color"); !strings.Contains(out, "1 added") {
