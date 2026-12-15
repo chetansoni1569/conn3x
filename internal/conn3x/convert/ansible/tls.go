@@ -61,6 +61,9 @@ func dhParamsModule(in *input) ([]step, string) {
 	if in.bool("force", false) {
 		return nil, "sets force; a tls_dh_params step keeps valid parameters of the requested size"
 	}
+	if in.bool("backup", false) {
+		return nil, "sets backup; a tls_dh_params step doesn't keep a backup when replacing parameters"
+	}
 	size := 4096
 	if v := in.str("size"); v != "" {
 		n, err := strconv.Atoi(v)

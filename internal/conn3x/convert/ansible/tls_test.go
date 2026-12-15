@@ -31,6 +31,7 @@ func TestConvertTLS(t *testing.T) {
 	}
 	for task, reason := range map[string]string{
 		"community.crypto.openssl_dhparam: {path: /k, force: true}":                                                      "sets force",
+		"community.crypto.openssl_dhparam: {path: /k, backup: true}":                                                     "sets backup",
 		"community.crypto.openssl_dhparam: {path: /k, size: 1024}":                                                       "sets size",
 		"community.crypto.openssl_privatekey: {path: /k, passphrase: x}":                                                 "passphrase",
 		"community.crypto.openssl_privatekey: {path: /k, mode: '0644'}":                                                  "anyone read",
@@ -44,6 +45,13 @@ func TestConvertTLS(t *testing.T) {
 		if res.Converted != 0 || len(res.Review) != 1 || !strings.Contains(res.Review[0].Reason, reason) {
 			t.Errorf("%s: converted %d, review %+v, want %q", task, res.Converted, res.Review, reason)
 		}
+	}
+}
+
+func TestConvertDHParamsWithoutMode(t *testing.T) {
+	res := convertString(t, "- hosts: all\n  tasks:\n    - community.crypto.openssl_dhparam: {path: /etc/ssl/dh.pem}\n")
+	if res.Converted != 1 || strings.Contains(string(res.HCL), "mode") {
+		t.Fatalf("DH parameter task without mode should leave permissions unmanaged: %+v\n%s", res.Review, res.HCL)
 	}
 }
 

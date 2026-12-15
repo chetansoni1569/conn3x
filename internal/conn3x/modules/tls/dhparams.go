@@ -15,7 +15,7 @@ import (
 	"github.com/opentofu/opentofu/internal/conn3x/transport/ssh"
 )
 
-var dhParamsSize = regexp.MustCompile(`^DH Parameters: \(([0-9]+) bit\)$`)
+var dhParamsSize = regexp.MustCompile(`^\s*DH Parameters: \(([0-9]+) bit\)$`)
 
 // DHParams is a Diffie-Hellman parameter file generated on the host.
 type DHParams struct {
@@ -28,9 +28,6 @@ func (d DHParams) WithDefaults() DHParams {
 	if d.Size == 0 {
 		d.Size = 2048
 	}
-	if d.Mode == "" {
-		d.Mode = "0644"
-	}
 	return d
 }
 
@@ -42,7 +39,7 @@ func (d DHParams) Validate() error {
 	if d.Size < 2048 || d.Size > 8192 || d.Size%256 != 0 {
 		return fmt.Errorf("size %d must be a multiple of 256 from 2048 to 8192 bits", d.Size)
 	}
-	if !modeOctal.MatchString(d.Mode) {
+	if d.Mode != "" && !modeOctal.MatchString(d.Mode) {
 		return fmt.Errorf("mode %q must be four octal digits, like \"0644\"", d.Mode)
 	}
 	return nil
@@ -56,7 +53,7 @@ type DHParamsState struct {
 
 func (d DHParams) Matches(s DHParamsState) bool {
 	d = d.WithDefaults()
-	return s.Exists && s.Size == d.Size && s.Mode == d.Mode &&
+	return s.Exists && s.Size == d.Size && (d.Mode == "" || s.Mode == d.Mode) &&
 		(d.Owner == "" || s.Owner == d.Owner) && (d.Group == "" || s.Group == d.Group)
 }
 
@@ -101,8 +98,15 @@ func ApplyDHParams(ctx context.Context, r modules.Runner, d DHParams) error {
 	if err != nil {
 		return err
 	}
-	write := fmt.Sprintf(`openssl dhparam -out "$tmp" %d >/dev/null`, d.Size)
-	if d.Matches(have) {
+	write := fmt.Sprintf(`openssl dhparam -out "$tmp" %d 2>&1 >/dev/null`, d.Size)
+	mode := d.Mode
+	if mode == "" {
+		mode = "0644"
+		if have.Exists {
+			mode = have.Mode
+		}
+	}
+	if have.Exists && have.Size == d.Size {
 		write = `cp -- "$p" "$tmp"`
 	}
 	script := fmt.Sprintf(`set -e
@@ -120,7 +124,7 @@ chmod %[3]s "$tmp"
 trap - EXIT
 `+file.SyncDir+`
 if command -v restorecon >/dev/null 2>&1; then restorecon -- "$p" 2>/dev/null || true; fi`,
-		ssh.Quote(d.Path), write, d.Mode, file.Ownership(d.Owner, d.Group))
+		ssh.Quote(d.Path), write, mode, file.Ownership(d.Owner, d.Group))
 	res, err := r.Run(ctx, modules.GuardWrite(script, modules.Write{Owner: d.Owner, Group: d.Group, Path: d.Path}, modules.Parent(d.Path)), nil)
 	if err := check(res, err); err != nil {
 		return err

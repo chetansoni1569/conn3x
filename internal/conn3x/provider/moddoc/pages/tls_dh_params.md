@@ -13,6 +13,7 @@ step "dh_params" {
 ```
 
 `size` defaults to 2048 bits. Generation at 4096 bits or larger can take several minutes.
+When `mode` is unset, new files use `0644` and existing files keep their current mode.
 
 <!-- reference -->
 ## How it works
@@ -30,3 +31,4 @@ When you delete a `tls_dh_params` step, `on_remove` decides what happens on the 
 ## From Ansible
 
 `conn3x convert ansible` converts `community.crypto.openssl_dhparam` tasks. Ansible's 4096-bit default is written explicitly because this step defaults to 2048. Tasks with `force: true` stay for review because the step only regenerates when parameters are invalid or don't match the requested size.
+Tasks with `backup: true` are sent for manual review because the step does not automatically keep a backup when replacing parameters. When Ansible omits `mode`, the converted step leaves the existing file's permissions unchanged.
