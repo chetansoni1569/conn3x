@@ -111,6 +111,17 @@ func TestTLSKeyAndCert(t *testing.T) {
 			if out := h.exec("", "sh", "-c", "openssl x509 -in /etc/conn3x-tls/web.crt -noout -checkend 2592000 && echo renewed"); !strings.Contains(out, "renewed") {
 				t.Fatalf("the renewed certificate expires within 30 days: %s", out)
 			}
+
+			// OpenSSL's TLS server must be able to load the generated DH file
+			// and negotiate a finite-field DHE cipher with a real client.
+			const port = "18443"
+			server := h.exec("", "sh", "-c", "openssl s_server -accept 127.0.0.1:"+port+" -cert /etc/conn3x-tls/web.crt -key /etc/conn3x-tls/web.key -dhparam /etc/conn3x-tls/dh.pem -cipher DHE-RSA-AES128-GCM-SHA256 -tls1_2 -www -naccept 1 >/tmp/conn3x-dh-s-server.log 2>&1 & echo $!")
+			pid := strings.TrimSpace(server)
+			t.Cleanup(func() { h.exec("", "sh", "-c", "kill "+pid+" 2>/dev/null || true") })
+			out := h.exec("", "sh", "-c", "for i in $(seq 1 30); do out=$(openssl s_client -connect 127.0.0.1:"+port+" -tls1_2 -cipher DHE-RSA-AES128-GCM-SHA256 -brief </dev/null 2>&1) && { echo \"$out\"; exit 0; }; sleep 1; done; echo \"$out\"; cat /tmp/conn3x-dh-s-server.log; exit 1")
+			if !strings.Contains(out, "DHE-RSA-AES128-GCM-SHA256") {
+				t.Fatalf("OpenSSL server did not negotiate the DHE cipher using the generated parameters:\n%s", out)
+			}
 		})
 	}
 }
