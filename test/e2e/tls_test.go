@@ -122,6 +122,9 @@ func TestTLSKeyAndCert(t *testing.T) {
 			if !strings.Contains(out, "DHE-RSA-AES128-GCM-SHA256") {
 				t.Fatalf("OpenSSL server did not negotiate the DHE cipher using the generated parameters:\n%s", out)
 			}
+			if !strings.Contains(out, "Temp Key: DH, 2304 bits") {
+				t.Fatalf("OpenSSL client did not use the generated 2304-bit DH parameters:\n%s", out)
+			}
 		})
 	}
 }
