@@ -807,6 +807,19 @@ func (e agentError) Unwrap() error { return e.err }
 // mktemp makes its files 0600 whatever the umask.
 const Prelude = "export LC_ALL=C; umask 022; "
 
+// RootPath is the PATH every shell become starts as root sets before
+// anything else. Without it, a sudoers file with no secure_path, or a doas
+// rule with setenv { PATH }, hands root the login user's PATH, and a sed or id the
+// login user put in ~/bin would run as root. Every directory in it belongs
+// to root: the usual ones, then NixOS's and Guix's system profiles and
+// snap's.
+const RootPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" +
+	"/run/wrappers/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:" +
+	"/run/current-system/profile/sbin:/run/current-system/profile/bin:/snap/bin"
+
+// RootPrelude sets RootPath; it goes first in every root shell.
+const RootPrelude = "PATH=" + RootPath + "; export PATH; "
+
 // Run executes cmd with /bin/sh in the C locale under umask 022, feeding it
 // stdin. A non-zero exit status is reported in Result, not as an error.
 func (c *Client) Run(ctx context.Context, cmd string, stdin []byte) (Result, error) {
@@ -984,7 +997,22 @@ func (c *Client) Start(ctx context.Context, cmd string) (transport.Process, erro
 	return p, nil
 }
 
+// StartShell is Start with a shell request instead of a command: the
+// login's own shell, such as a network device's CLI, reads stdin as it
+// arrives, so the caller can wait for a prompt before it answers.
+func (c *Client) StartShell(ctx context.Context) (transport.Process, error) {
+	p, err := c.startSession(ctx, "shell", func(s *gossh.Session) error { return s.Shell() })
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 func (c *Client) startProcess(ctx context.Context, cmd string) (*Process, error) {
+	return c.startSession(ctx, "command", func(s *gossh.Session) error { return s.Start(cmd) })
+}
+
+func (c *Client) startSession(ctx context.Context, what string, begin func(*gossh.Session) error) (*Process, error) {
 	session, err := c.session(ctx)
 	if err != nil {
 		return nil, err
@@ -997,11 +1025,11 @@ func (c *Client) startProcess(ctx context.Context, cmd string) (*Process, error)
 		p.stdout, err = session.StdoutPipe()
 	}
 	if err == nil {
-		err = session.Start(cmd)
+		err = begin(session)
 	}
 	if err != nil {
 		p.done()
-		return nil, fmt.Errorf("ssh %s: starting command: %w", c.addr, err)
+		return nil, fmt.Errorf("ssh %s: starting %s: %w", c.addr, what, err)
 	}
 	return p, nil
 }

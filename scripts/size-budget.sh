@@ -115,7 +115,22 @@ converter_budget=3851000
 # check that each installed, and refusing cabinet sets and device names,
 # about 8 KB, and 5 KB to spare. The rest was 3,135 KB at 042c95c3 and
 # 3,143 KB with them; the converters stayed at 3,850 KB.
-rest_budget=3148000
+# 3,154 KB: room for building one locale with localedef instead of a
+# full locale-gen (#2272), about 1 KB, and 5 KB to spare. Main had
+# already used the 3,148 KB to the last kilobyte by 6b27c95c.
+# 3,167 KB: room for selinux_permissive (#1976), about 12 KB, and 5 KB
+# to spare. The rest was 3,150 KB on main at ef3e4302 and 3,162 KB with
+# it; the converters stayed at 3,850 KB.
+# 3,205 KB: room for pipx (#1978), about 37 KB, and 5 KB to spare. The
+# rest was 3,163 KB on main at 896acfe3 and 3,200 KB with it; the
+# converters stayed at 3,850 KB.
+# 3,218 KB: room for the pipx follow-ups (#2298), about 11 KB, and 5 KB
+# to spare. The rest was 3,202 KB on main at 0d2f9122 and 3,213 KB with
+# them; the converters were 3,849 KB with them.
+# 3,224 KB: room for the fixed root PATH under become, under 1 KB, and 5
+# KB to spare. The rest was 3,219 KB with it on main at 83ee528b, just
+# over the old budget; the converters stayed at 3,850 KB.
+rest_budget=3224000
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)

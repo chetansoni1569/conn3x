@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/zclconf/go-cty/cty"
@@ -53,7 +54,12 @@ func validatePip(cfg cty.Value) tfdiags.Diagnostics {
 	diags = diags.Append(validateOnRemove(cfg))
 	d := desiredPip(cfg)
 	if err := d.Validate(); err != nil {
-		diags = diags.Append(attrError("name", err.Error()))
+		attr := "name"
+		var ve *pip.ValidationError
+		if errors.As(err, &ve) {
+			attr = ve.Attribute
+		}
+		diags = diags.Append(attrError(attr, err.Error()))
 	}
 	if d.User != "" {
 		if err := (account.UserSpec{Name: d.User}).Validate(); err != nil {
@@ -70,7 +76,9 @@ func planPip(req providers.PlanResourceChangeRequest) providers.PlanResourceChan
 		return resp
 	}
 	vals := req.ProposedNewState.AsValueMap()
-	if vals["state"].IsNull() {
+	// Read from config: once applied, the proposed state carries the prior
+	// value, so leaving state out would keep latest.
+	if req.Config.GetAttr("state").IsNull() {
 		vals["state"] = cty.StringVal(string(pip.Present))
 	}
 	if vals["on_remove"].IsNull() {
@@ -100,11 +108,18 @@ func planPip(req providers.PlanResourceChangeRequest) providers.PlanResourceChan
 			Version:   stringOr(prior.GetAttr("installed_version"), ""),
 			Candidate: stringOr(prior.GetAttr("latest_version"), ""),
 		}
-		if pip.NeedsChange(desiredPip(planned), a) {
+		// A step that just turned to latest has no newest version read yet,
+		// since refresh read it as the old state.
+		d := desiredPip(planned)
+		if pip.NeedsChange(d, a) || (d.State == pip.Latest && a.Candidate == "") {
 			unknown()
 		} else {
 			vals["installed_version"] = prior.GetAttr("installed_version")
 			vals["latest_version"] = prior.GetAttr("latest_version")
+			// Only latest reads the newest version; any other state records none.
+			if d.State != pip.Latest {
+				vals["latest_version"] = cty.NullVal(cty.String)
+			}
 		}
 	}
 	resp.PlannedState = cty.ObjectVal(vals)

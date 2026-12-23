@@ -11,7 +11,12 @@ circuit "py" {
   step "root_pin" {
     pip {
       name    = "six"
+{{- if eq .Six "latest"}}
+      state   = "latest"
+{{- else if .Six}}
       version = "{{.Six}}"
+      state   = "present"
+{{- end}}
       venv    = "/opt/rootvenv"
     }
   }

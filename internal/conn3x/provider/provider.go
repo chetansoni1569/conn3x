@@ -49,6 +49,7 @@ var resourceTypes = map[string]resourceType{
 	"conn3x_file":                 {fileSchema, validateFile, planFile, readFile, applyFile, upgradeFile},
 	"conn3x_package":              {packageSchema, validatePackage, planPackage, readPackage, applyPackage, upgradePackage},
 	"conn3x_pip":                  {pipSchema, validatePip, planPip, readPip, applyPip, upgradeWith(pipSchema)},
+	"conn3x_pipx":                 {pipxSchema, validatePipx, planPipx, readPipx, applyPipx, upgradeWith(pipxSchema)},
 	"conn3x_npm":                  {npmSchema, validateNpm, planNpm, readNpm, applyNpm, upgradeWith(npmSchema)},
 	"conn3x_gem":                  {gemSchema, validateGem, planGem, readGem, applyGem, upgradeWith(gemSchema)},
 	"conn3x_service":              {serviceSchema, validateService, planService, readService, applyService, upgradeService},
@@ -98,6 +99,7 @@ var resourceTypes = map[string]resourceType{
 	"conn3x_selinux_boolean":      {selinuxBooleanSchema, validateSELinuxBoolean, planSELinuxBoolean, readSELinuxBoolean, applySELinuxBoolean, upgradeWith(selinuxBooleanSchema)},
 	"conn3x_selinux_fcontext":     {selinuxFcontextSchema, validateSELinuxFcontext, planSELinuxFcontext, readSELinuxFcontext, applySELinuxFcontext, upgradeWith(selinuxFcontextSchema)},
 	"conn3x_selinux_port":         {selinuxPortSchema, validateSELinuxPort, planSELinuxPort, readSELinuxPort, applySELinuxPort, upgradeWith(selinuxPortSchema)},
+	"conn3x_selinux_permissive":   {selinuxPermissiveSchema, validateSELinuxPermissive, planSELinuxPermissive, readSELinuxPermissive, applySELinuxPermissive, upgradeWith(selinuxPermissiveSchema)},
 	"conn3x_selinux_mode":         {selinuxModeSchema, validateSELinuxMode, planSELinuxMode, readSELinuxMode, applySELinuxMode, upgradeWith(selinuxModeSchema)},
 	"conn3x_repository":           {repositorySchema, validateRepository, planRepository, readRepository, applyRepository, upgradeWith(repositorySchema)},
 	"conn3x_tls_private_key":      {tlsKeySchema, validateWith("path", func(v cty.Value) error { return tlsKeyFrom(v).Validate() }), planTLSKey, readTLSKey, applyTLSKey, upgradeWith(tlsKeySchema)},
@@ -522,7 +524,7 @@ func (p *Provider) PlanResourceChange(ctx context.Context, req providers.PlanRes
 // planStep plans a step as its resource type does, with the revision and
 // the other settings every step shares.
 func (p *Provider) planStep(ctx context.Context, rt resourceType, req providers.PlanResourceChangeRequest) providers.PlanResourceChangeResponse {
-	resp := rt.plan(req)
+	resp := rt.plan(onRemoveFromConfig(req))
 	if read, ok := planReads[req.TypeName]; ok && !resp.Diagnostics.HasErrors() {
 		ctx, done := p.withStop(ctx)
 		read(ctx, req, &resp)
@@ -537,6 +539,22 @@ func (p *Provider) planStep(ctx context.Context, rt resourceType, req providers.
 		resp.RequiresReplace = append(resp.RequiresReplace, cty.GetAttrPath("ssh").GetAttr("port"))
 	}
 	return resp
+}
+
+// onRemoveFromConfig hands the planner on_remove as the config has it.
+// on_remove is Optional and Computed, so the proposed state carries the
+// prior value when the circuit leaves it out; with config's null instead,
+// the planner fills in the step's default, as it does on a create.
+func onRemoveFromConfig(req providers.PlanResourceChangeRequest) providers.PlanResourceChangeRequest {
+	p, c := req.ProposedNewState, req.Config
+	if p.IsNull() || !p.IsKnown() || c.IsNull() || !c.IsKnown() || !p.Type().IsObjectType() || !c.Type().IsObjectType() ||
+		!p.Type().HasAttribute("on_remove") || !c.Type().HasAttribute("on_remove") {
+		return req
+	}
+	vals := p.AsValueMap()
+	vals["on_remove"] = c.GetAttr("on_remove")
+	req.ProposedNewState = cty.ObjectVal(vals)
+	return req
 }
 
 // keepsIdentity are the types that are never replaced, since the removal

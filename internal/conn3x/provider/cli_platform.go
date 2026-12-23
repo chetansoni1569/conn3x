@@ -35,7 +35,7 @@ type cliPlatform struct {
 	pending    func(context.Context, cliDevice) (string, error)
 	pendingErr func(says string) error
 	check      func(context.Context, cliDevice, []string) error
-	apply      func(ctx context.Context, d cliDevice, reconnect func(context.Context) (*ssh.Client, error), base string, cmds []string, confirmAfter time.Duration) (string, error)
+	apply      func(ctx context.Context, d cliDevice, reconnect func(context.Context) (cliDevice, error), base string, cmds []string, confirmAfter time.Duration) (string, error)
 	// notLive reports whether err left nothing live on the device.
 	notLive        func(error) bool
 	defaultConfirm time.Duration
@@ -46,6 +46,11 @@ type cliPlatform struct {
 	// perCommand is for a device that closes the connection after one
 	// session, as IOS XE does: each command gets a connection of its own.
 	perCommand bool
+	// become wraps a login in enable when the ssh block sets become; nil
+	// where become is refused.
+	become func(*ssh.Client, cty.Value) (cliDevice, error)
+	// mask hides secrets in lines before they're logged or put in an error.
+	mask func(string) string
 }
 
 // cliDevice is what a platform's hooks talk to: the pooled connection, or
@@ -135,14 +140,32 @@ func (p *cliPlatform) confirmAfter(conn cty.Value) time.Duration {
 
 // reconnect dials a new connection, outside the pool, for confirming a
 // commit: that the login still works is the point.
-func (p *cliPlatform) reconnect(conn cty.Value) func(context.Context) (*ssh.Client, error) {
-	return func(ctx context.Context) (*ssh.Client, error) {
+// With become on a platform that has it, the login goes through enable.
+func (p *cliPlatform) reconnect(conn cty.Value) func(context.Context) (cliDevice, error) {
+	return func(ctx context.Context) (cliDevice, error) {
 		cfg, err := sshConfig(conn)
 		if err != nil {
 			return nil, err
 		}
-		return ssh.Dial(ctx, cfg)
+		c, err := ssh.Dial(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		d, err := p.login(c, conn)
+		if err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+		return d, nil
 	}
+}
+
+// login is c, or c through enable where the platform has become.
+func (p *cliPlatform) login(c *ssh.Client, conn cty.Value) (cliDevice, error) {
+	if p.become == nil {
+		return c, nil
+	}
+	return p.become(c, conn)
 }
 
 var junosPlatform = &cliPlatform{
@@ -151,7 +174,7 @@ var junosPlatform = &cliPlatform{
 	pending:    func(ctx context.Context, c cliDevice) (string, error) { return junos.Pending(ctx, c) },
 	pendingErr: func(says string) error { return junos.PendingError{Says: says} },
 	check:      func(ctx context.Context, c cliDevice, cmds []string) error { return junos.Check(ctx, c, cmds) },
-	apply: func(ctx context.Context, c cliDevice, reconnect func(context.Context) (*ssh.Client, error), base string, cmds []string, after time.Duration) (string, error) {
+	apply: func(ctx context.Context, c cliDevice, reconnect func(context.Context) (cliDevice, error), base string, cmds []string, after time.Duration) (string, error) {
 		return junos.Apply(ctx, c, func(ctx context.Context) (junos.Device, error) { return reconnect(ctx) }, base, cmds, after)
 	},
 	notLive: func(err error) bool {
@@ -159,6 +182,7 @@ var junosPlatform = &cliPlatform{
 	},
 	defaultConfirm: junos.DefaultConfirmAfter,
 	revertAfter:    junos.RevertAfter,
+	mask:           junos.Mask,
 }
 
 var vyosPlatform = &cliPlatform{
@@ -172,12 +196,13 @@ var vyosPlatform = &cliPlatform{
 	},
 	pendingErr: func(string) error { return vyos.ErrPending },
 	check:      func(ctx context.Context, c cliDevice, cmds []string) error { return vyos.Check(ctx, c, cmds) },
-	apply: func(ctx context.Context, c cliDevice, reconnect func(context.Context) (*ssh.Client, error), base string, cmds []string, after time.Duration) (string, error) {
+	apply: func(ctx context.Context, c cliDevice, reconnect func(context.Context) (cliDevice, error), base string, cmds []string, after time.Duration) (string, error) {
 		return vyos.Apply(ctx, c, func(ctx context.Context) (vyos.Device, error) { return reconnect(ctx) }, base, cmds, after)
 	},
 	notLive:        func(err error) bool { return errors.As(err, new(vyos.NotLiveError)) },
 	defaultConfirm: vyos.DefaultConfirmAfter,
 	revertAfter:    vyos.RevertAfter,
+	mask:           vyos.Mask,
 }
 
 // cliKind is one step module of a set-statement device. In a circuit its
@@ -311,7 +336,7 @@ func (k cliKind) apply(ctx context.Context, req providers.ApplyResourceChangeReq
 		// step dropped from a circuit that stays has none coming.
 		diff, err := k.p.apply(ctx, k.p.device(h, conn), k.p.reconnect(conn), view, cmds, k.p.confirmAfter(conn))
 		if diff != "" {
-			log.Printf("[INFO] conn3x: %s_%s on %s: lines sent:\n%s", k.p.name, k.name, h.host, diff)
+			log.Printf("[INFO] conn3x: %s_%s on %s: lines sent:\n%s", k.p.name, k.name, h.host, k.p.mask(diff))
 		}
 		if err != nil {
 			return fail(err)

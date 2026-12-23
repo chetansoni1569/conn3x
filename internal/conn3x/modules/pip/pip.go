@@ -9,7 +9,6 @@ package pip
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -51,25 +50,39 @@ var (
 	separators     = regexp.MustCompile(`[-_.]+`)
 )
 
+// ValidationError says which attribute a validation failure is about, so
+// the provider can point at it.
+type ValidationError struct {
+	Attribute string
+	Message   string
+}
+
+func (e *ValidationError) Error() string { return e.Message }
+
+// Invalid is a ValidationError about attribute.
+func Invalid(attribute, format string, a ...any) error {
+	return &ValidationError{attribute, fmt.Sprintf(format, a...)}
+}
+
 // Validate checks a Desired before anything runs on a host.
 func (d Desired) Validate() error {
 	if !namePattern.MatchString(d.Name) {
-		return fmt.Errorf("package name %q must be a plain name, with no version, extras, URL or path", d.Name)
+		return Invalid("name", "package name %q must be a plain name, with no version, extras, URL or path", d.Name)
 	}
 	if !path.IsAbs(d.Venv) || path.Clean(d.Venv) != d.Venv || d.Venv == "/" || strings.ContainsAny(d.Venv, "\r\n") {
-		return fmt.Errorf("venv %q must be a clean absolute path", d.Venv)
+		return Invalid("venv", "venv %q must be a clean absolute path", d.Venv)
 	}
 	switch d.State {
 	case Present, Latest, Absent:
 	default:
-		return fmt.Errorf("state must be %q, %q or %q, not %q", Present, Absent, Latest, d.State)
+		return Invalid("state", "state must be %q, %q or %q, not %q", Present, Absent, Latest, d.State)
 	}
 	if d.Version != "" {
 		if d.State != Present {
-			return errors.New("version only applies when state is \"present\"")
+			return Invalid("version", "version only applies when state is \"present\"")
 		}
 		if !versionPattern.MatchString(d.Version) {
-			return fmt.Errorf("version %q must be one exact version, such as 2.32.3", d.Version)
+			return Invalid("version", "version %q must be one exact version, such as 2.32.3", d.Version)
 		}
 	}
 	return nil
@@ -93,8 +106,15 @@ func comparable(v string, keepLocal bool) string {
 	return out
 }
 
-// sameVersion reports whether installed satisfies a pin of want.
-func sameVersion(want, installed string) bool {
+// ValidName reports whether name is a plain package name, with no version,
+// extras, URL or path.
+func ValidName(name string) bool { return namePattern.MatchString(name) }
+
+// ExactVersion reports whether v is one version pip's == reads as exactly one thing.
+func ExactVersion(v string) bool { return versionPattern.MatchString(v) }
+
+// SameVersion reports whether installed satisfies a pin of want.
+func SameVersion(want, installed string) bool {
 	return comparable(want, true) == comparable(installed, strings.Contains(want, "+"))
 }
 
@@ -106,11 +126,11 @@ func NeedsChange(d Desired, a Actual) bool {
 	case Latest:
 		return !a.Installed || (a.Candidate != "" && a.Candidate != a.Version)
 	}
-	return !a.Installed || (d.Version != "" && !sameVersion(d.Version, a.Version))
+	return !a.Installed || (d.Version != "" && !SameVersion(d.Version, a.Version))
 }
 
-// normalize is the name rule from PEP 503.
-func normalize(name string) string {
+// Normalize is the name rule from PEP 503.
+func Normalize(name string) string {
 	return separators.ReplaceAllString(strings.ToLower(name), "-")
 }
 
@@ -158,7 +178,7 @@ fi
 usable() { route_settled "$real" && [ -x "$py" ] && "$py" -I -m pip --version >/dev/null 2>&1; }
 %s`, ssh.Quote(d.Venv), body)
 	if d.User != "" {
-		return modules.AsUser(d.User, s)
+		return modules.AsUser(d.User, modules.WithoutCallerPythonEnv(s))
 	}
 	return modules.GuardRoot(s, modules.Whole(d.Venv))
 }
@@ -200,7 +220,7 @@ func Read(ctx context.Context, r modules.Runner, d Desired) (Actual, error) {
 		return a, fmt.Errorf("reading pip's list: %w", err)
 	}
 	for _, p := range list {
-		if normalize(p.Name) == normalize(d.Name) {
+		if Normalize(p.Name) == Normalize(d.Name) {
 			a.Installed, a.Version = true, p.Version
 		}
 	}

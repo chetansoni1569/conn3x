@@ -191,6 +191,60 @@ func TestPackageWrongHash(t *testing.T) {
 	}
 }
 
+// Leftovers in staging are cleared through handles, without following a
+// link: a junction, a symlink or a hard link there goes, and what it points to
+// stays. A read-only file goes too, and so does a tree five levels deep.
+func TestWritesDontFollowLinksInStagingCleanup(t *testing.T) {
+	c := connect(t)
+	ctx := context.Background()
+	dir := tempDir(t, c)
+	m := buildMSI(t, c, dir, false)
+	target, targetDir := mklinks(t, c, dir)
+	id := strings.Trim(newGUID(), "{}")
+	args := map[string]any{"target": target, "targetDir": targetDir, "id": id}
+	t.Cleanup(func() {
+		// rmdir /s removes a junction, not what's in its target.
+		_, _ = ps.User(context.Background(), c, `param($A)
+$p = Join-Path $env:ProgramData 'Conn3x\packages'
+foreach ($n in 'kept', 'cleared', 'swapped') { $d = Join-Path $p "$n-$($A.id)"; if (Test-Path -LiteralPath $d) { & cmd.exe /c rmdir /s /q "$d" } }
+$global:LASTEXITCODE = 0`, args, time.Minute)
+	})
+	run(t, c, `param($A)
+$p = Join-Path $env:ProgramData 'Conn3x\packages'
+$d = Join-Path $p "kept-$($A.id)"
+[void][IO.Directory]::CreateDirectory("$d\sub\deeper\deepest")
+[IO.File]::WriteAllText("$d\stray.exe", 'x')
+[IO.File]::SetAttributes("$d\stray.exe", 'ReadOnly')
+[IO.File]::WriteAllText("$d\sub\keep.txt", 'x')
+[IO.File]::WriteAllText("$d\sub\deeper\keep.txt", 'x')
+[IO.File]::WriteAllText("$d\sub\deeper\deepest\keep.txt", 'x')
+& cmd.exe /c mklink "$d\sym.txt" "$($A.target)" | Out-Null
+if ($LASTEXITCODE) { throw 'mklink' }
+& cmd.exe /c mklink /H "$d\hard.txt" "$($A.target)" | Out-Null
+if ($LASTEXITCODE) { throw 'mklink /H' }
+& cmd.exe /c mklink /J "$d\sub\junction" "$($A.targetDir)" | Out-Null
+if ($LASTEXITCODE) { throw 'mklink /J' }
+$e = Join-Path $p "cleared-$($A.id)"
+[void][IO.Directory]::CreateDirectory("$e\sub")
+[IO.File]::WriteAllText("$e\sub\update.mum", 'x')
+& cmd.exe /c mklink /J (Join-Path $p "swapped-$($A.id)") "$($A.targetDir)" | Out-Null
+if ($LASTEXITCODE) { throw 'mklink /J' }
+$global:LASTEXITCODE = 0`, args)
+	// The leftovers are cleared before the hash is checked.
+	_, err := windows.ApplyPackage(ctx, c, windows.Package{ProductCode: m.Code, Source: m.Path, SHA256: strings.Repeat("0", 64)}, 10*time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "nothing was installed") {
+		t.Fatalf("err = %v", err)
+	}
+	res := run(t, c, `param($A)
+$p = Join-Path $env:ProgramData 'Conn3x\packages'
+$d = Join-Path $p "kept-$($A.id)"
+"kept=$(Test-Path -LiteralPath $d) cleared=$(Test-Path -LiteralPath (Join-Path $p "cleared-$($A.id)")) swapped=$(Test-Path -LiteralPath (Join-Path $p "swapped-$($A.id)")) target=$([IO.File]::ReadAllText($A.target)) inside=$([IO.File]::Exists($A.targetDir + '\inside.txt'))"`, args)
+	want := "kept=False cleared=False swapped=False target=original inside=True"
+	if got := strings.TrimSpace(res.Text); got != want {
+		t.Errorf("after cleanup:\n got %s\nwant %s", got, want)
+	}
+}
+
 // A staging folder someone else could change is refused, not used.
 func TestPackageRefusesOpenStagingFolder(t *testing.T) {
 	c := connect(t)
@@ -442,6 +496,25 @@ func TestPackageEXEFlow(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = windows.ApplyPackage(context.Background(), c, remove, 3*time.Minute)
 		_, _ = ps.User(context.Background(), c, `param($A) if ([IO.Directory]::Exists($A.d)) { [IO.Directory]::Delete($A.d, $true) }`, map[string]any{"d": dir}, time.Minute)
+		// 7-Zip's uninstaller runs from a copy in %TEMP%\7z<hex> and has
+		// Windows delete it at the next boot. That pending rename made a
+		// later windows_reboot step restart the runner (#2274), so drop
+		// those entries, pairs of source and target, and the copies. Only
+		// deletes (an empty target) under this user's own %TEMP% go; the
+		// source is stored as \??\C:\..., sometimes after a *1 flag, and
+		// the key is only written back when something was dropped.
+		_, _ = ps.User(context.Background(), c, `$k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+$v = (Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).PendingFileRenameOperations
+if ($null -eq $v) { return }
+$v = @($v)
+$re = '^(\*\d+)?(\\\?\?\\)?' + [regex]::Escape($env:TEMP.TrimEnd('\')) + '\\7z[0-9A-F]+(\\Uninst\.exe)?$'
+$keep = @(for ($i = 0; $i -lt $v.Count; $i += 2) {
+  if ($v[$i] -match $re -and -not $v[$i + 1]) { Remove-Item -LiteralPath ($v[$i] -replace '^(\*\d+)?(\\\?\?\\)?', '') -Recurse -Force -ErrorAction SilentlyContinue }
+  else { [string]$v[$i]; [string]$v[$i + 1] }
+})
+if ($keep.Count -eq $v.Count) { return }
+if ($keep.Count) { Set-ItemProperty -LiteralPath $k -Name PendingFileRenameOperations -Value ([string[]]$keep) -Type MultiString }
+else { Remove-ItemProperty -LiteralPath $k -Name PendingFileRenameOperations }`, nil, time.Minute)
 	})
 	// Registered last, so it runs first: before the clean-up changes what runs.
 	t.Cleanup(func() {

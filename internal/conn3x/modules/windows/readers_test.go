@@ -367,6 +367,15 @@ func TestInventoryAndUpdates(t *testing.T) {
 	if got, restart, err := ApplyUpdates(ctx, f, Update{}, time.Hour); err == nil || err.Error() != "these updates didn't install: KB2 x" || len(got) != 1 || !restart || args(f, 0)["timeout_seconds"] != float64(3600) {
 		t.Errorf("failed: %v %v %v", got, restart, err)
 	}
+	// The worker failed after some installed: the error says what changed.
+	f = &fake{answers: []map[string]any{ok(map[string]any{"installed": []string{"KB1"}, "failed": []string{"KB2 x"}, "restart": true, "error": "Windows Update: boom"})}}
+	if got, restart, err := ApplyUpdates(ctx, f, Update{}, time.Hour); err == nil || err.Error() != "Windows Update: boom; installed before it: KB1; didn't install: KB2 x; Windows wants a reboot" || len(got) != 1 || !restart {
+		t.Errorf("failed late: %v %v %v", got, restart, err)
+	}
+	f = &fake{answers: []map[string]any{ok(map[string]any{"installed": []string{}, "failed": []string{}, "restart": false, "error": "Windows Update: boom"})}}
+	if got, restart, err := ApplyUpdates(ctx, f, Update{}, time.Hour); err == nil || err.Error() != "Windows Update: boom" || len(got) != 0 || restart {
+		t.Errorf("failed early: %v %v %v", got, restart, err)
+	}
 	f = &fake{answers: []map[string]any{ok(map[string]any{})}}
 	if got, restart, err := ApplyUpdates(ctx, f, Update{}, time.Hour); err != nil || got == nil || restart {
 		t.Errorf("nothing: %v %v %v", got, restart, err)
@@ -692,5 +701,29 @@ func TestFileWritesSend(t *testing.T) {
 	g := &fake{answers: []map[string]any{{"ok": true, "rc": 2}}}
 	if _, err := RunScript(ctx, g, "x", nil, nil, time.Minute); err == nil || !strings.HasPrefix(err.Error(), "the script's last native program exited with 2") {
 		t.Errorf("exit 2: %v", err)
+	}
+}
+
+// The pending-reboot read checks every source ansible.windows'
+// win_reboot_info does, and writes nothing (#2278).
+func TestPendingRebootSources(t *testing.T) {
+	body := script("read_pending_reboot.ps1").Body
+	for _, want := range []string{
+		`Component Based Servicing\RebootPending`,
+		`WindowsUpdate\Auto Update\RebootRequired`,
+		`SOFTWARE\Conn3x\RebootRequired`,
+		`PendingFileRenameOperations`,
+		`ComputerName\ActiveComputerName`,
+		`Services\Netlogon`, `'JoinDomain'`, `'AvoidSpnSet'`,
+		`ServicingStorage\ServerComponentCache`, `.RestartRequired`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("read_pending_reboot.ps1 lacks %s", want)
+		}
+	}
+	for _, write := range []string{"Set-Item", "New-Item", "Remove-Item", "Clear-Item"} {
+		if strings.Contains(body, write) {
+			t.Errorf("read_pending_reboot.ps1 writes: %s", write)
+		}
 	}
 }

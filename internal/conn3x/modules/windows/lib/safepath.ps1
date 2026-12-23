@@ -10,6 +10,7 @@
 # folder that's held, never walked to again from the drive.
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
@@ -91,12 +92,55 @@ public static class Conn3xFs {
     } finally { Marshal.FreeHGlobal(buf); }
   }
 
-  // Remove deletes what the handle is on, once the handle closes.
-  public static void Remove(SafeFileHandle h) {
-    IntPtr buf = Marshal.AllocHGlobal(1);
+  // List names what's in a folder that's open, read from the handle itself,
+  // so whatever a path leads to by now is never listed. FILE_LIST_DIRECTORY.
+  public static List<string> List(SafeFileHandle dir) {
+    var names = new List<string>();
+    IntPtr buf = Marshal.AllocHGlobal(65536);
     try {
-      Marshal.WriteByte(buf, 0, 1);
+      // 14 is FileFullDirectoryInfo: each call carries on from the last.
+      // A call that reports success but fills nothing would repeat forever,
+      // so the first entry's name length is cleared before each call, and
+      // no folder Conn3x clears holds anywhere near 100,000 entries.
+      for (Marshal.WriteInt64(buf, 56, 0); GetFileInformationByHandleEx(dir, 14, buf, 65536); Marshal.WriteInt64(buf, 56, 0)) {
+        if (Marshal.ReadInt32(buf, 60) == 0) throw new InvalidOperationException("listing a folder returned nothing and didn't end");
+        for (int at = 0; ; ) {
+          if (names.Count > 100000) throw new InvalidOperationException("listing a folder didn't end after 100,000 entries");
+          // FILE_FULL_DIR_INFO: the name's length in bytes at 60, the name at 68.
+          int len = Marshal.ReadInt32(buf, at + 60);
+          if (len < 0 || len > 65536 - 68 - at) throw new InvalidOperationException("a folder listing ran past its buffer");
+          string n = Marshal.PtrToStringUni(IntPtr.Add(buf, at + 68), len / 2);
+          if (n != "." && n != "..") names.Add(n);
+          int next = Marshal.ReadInt32(buf, at);
+          if (next == 0) break;
+          if (next < 0 || next > 65536 - 68 - at) throw new InvalidOperationException("a folder listing ran past its buffer");
+          at += next;
+        }
+      }
+      // ERROR_NO_MORE_FILES
+      if (Marshal.GetLastWin32Error() != 18) throw new Win32Exception();
+    } finally { Marshal.FreeHGlobal(buf); }
+    return names;
+  }
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int cls, IntPtr info, uint size);
+
+  // Remove deletes what the handle is on, once the handle closes, even when
+  // it's marked read-only.
+  public static void Remove(SafeFileHandle h) {
+    IntPtr buf = Marshal.AllocHGlobal(4);
+    try {
+      // 21 is FileDispositionInfoEx, whose one field is its flags: DELETE,
+      // POSIX_SEMANTICS and IGNORE_READONLY_ATTRIBUTE.
+      Marshal.WriteInt32(buf, 0, 0x13);
+      if (SetFileInformationByHandle(h, 21, buf, 4)) return;
+      int e = Marshal.GetLastWin32Error();
+      // Windows before 10 1809 knows neither the class nor the flag, and says
+      // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER.
+      // There a read-only file stays.
+      if (e != 1 && e != 50 && e != 87) throw new Win32Exception(e);
       // 4 is FileDispositionInfo.
+      Marshal.WriteByte(buf, 0, 1);
       if (!SetFileInformationByHandle(h, 4, buf, 1)) throw new Win32Exception();
     } finally { Marshal.FreeHGlobal(buf); }
   }
@@ -110,8 +154,11 @@ public static class Conn3xFs {
 $script:held = New-Object Collections.ArrayList
 $script:folder = $null # the folder Lock-Folders last went down to
 # Who may swap things under a path we write: the machine's own admins and this login.
-$script:trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
-  [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+# Method calls, and no empty SID: PowerShell reads a property whose getter
+# throws as $null, and a $null here would match a path with no owner.
+$script:me = [Security.Principal.WindowsIdentity]::GetCurrent().get_User().get_Value()
+if (-not $script:me) { throw "the SID of the login Conn3x uses can't be read" }
+$script:trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', $script:me)
 # DELETE, WRITE_DAC, WRITE_OWNER, FILE_DELETE_CHILD and GENERIC_ALL each let an
 # account rename or replace what lies below. Adding a new entry doesn't, and what
 # a user adds that way is refused below or replaced by our own file.
